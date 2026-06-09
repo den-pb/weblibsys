@@ -925,7 +925,7 @@ const DB={
 };
 
 // ═══════════════════════════════════════════
-// UI HELPERS
+// UI HELPERS (SHARED UTILITIES)
 // ═══════════════════════════════════════════
 function fmtDate(iso){
   if(!iso)return'—';
@@ -937,6 +937,51 @@ function alert_(msg,type='i'){
   if(!el)return;
   el.innerHTML=`<div class="alert a-${type}">${msg}</div>`;
   setTimeout(()=>{if(el)el.innerHTML='';},4000);
+}
+
+// Renders a status badge for a borrow record
+function borrowBadge(b){
+  const od=b.status==='borrowed'&&isOverdue(b.dueDate);
+  const cls=b.status.startsWith('returned')?'b-ret':od?'b-over':'b-borrow';
+  const label=od?'Overdue':b.status;
+  return `<span class="badge ${cls}">${label}</span>`;
+}
+
+// Returns empty-state row HTML
+function emptyRow(colspan,msg){
+  return `<tr><td colspan="${colspan}" style="text-align:center;color:var(--gray)">${msg}</td></tr>`;
+}
+
+// Sets up page body with alertArea included
+function initPage(html){
+  document.getElementById('pageBody').innerHTML=`<div id="alertArea"></div>${html}`;
+}
+
+// Builds a simple HTML table from headers and row data
+function buildTable(headers,rows,emptyMsg){
+  const head=`<thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead>`;
+  const body=rows.length?rows.join(''): emptyRow(headers.length,emptyMsg||'No data.');
+  return `<div class="tbl-wrap"><table>${head}<tbody>${body}</tbody></table></div>`;
+}
+
+// Renders a full paginated page with search, table, and pagination
+function initPaginatedPage({title,addBtnLabel,addBtnFn,searchPlaceholder,countId,tableId,headers,items,renderRow}){
+  const addBtn=addBtnLabel?`<button class="btn btn-green" onclick="${addBtnFn}">${addBtnLabel}</button>`:'';
+  initPage(`
+    <div class="ph"><h2>${title}</h2>${addBtn}</div>
+    <div class="card">
+      <div class="tbar">
+        <div class="search-wrap">🔍<input type="text" placeholder="${searchPlaceholder||'Search...'}" oninput="filterItems(this.value)"/></div>
+        <span class="tcount" id="${countId}"></span>
+      </div>
+      <div class="tbl-wrap">
+        <table id="${tableId}"><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead>
+        <tbody></tbody></table>
+      </div>
+      <div class="pag" id="pagination"></div>
+    </div>`);
+  pgState={items,allItems:items.slice(),page:1,perPage:25,countId,tableId,renderRow};
+  renderPage();
 }
 
 let modalAction=null;
@@ -1043,7 +1088,7 @@ function doLogout(){
 // ═══════════════════════════════════════════
 function loadPage(id){
   setActive(id);
-  const pages={dashboard,catalog,search,borrow,returnPage,mybooks,students,books_mgmt,reports};
+  const pages={dashboard,catalog,search,borrow,'return':returnPage,mybooks,students,books_mgmt,reports};
   const fn=pages[id]||pages['dashboard'];
   fn();
 }
@@ -1061,8 +1106,9 @@ function dashboard(){
       <button class="btn btn-gold" onclick="loadPage('books_mgmt')">➕ Add Book</button>
       <button class="btn btn-gray" onclick="loadPage('reports')">📊 Reports</button>
     </div></div>`;
-  document.getElementById('pageBody').innerHTML=`
-    <div id="alertArea"></div>
+  const txnRows=borrows.map(b=>`<tr><td>${b.studentName}</td><td>${b.bookTitle}</td>
+    <td>${fmtDate(b.borrowDate)}</td><td>${borrowBadge(b)}</td></tr>`);
+  initPage(`
     <p style="color:var(--gray);font-size:.88rem;margin-bottom:18px">Welcome back, <b>${currentUser.name}</b>!</p>
     <div class="stats">
       <div class="stat s1"><div class="ico">📚</div><div class="stat-text"><p>Book Titles</p><h3>${s.totalTitles}</h3></div></div>
@@ -1072,51 +1118,29 @@ function dashboard(){
     </div>
     <div class="card">
       <div class="card-title">Recent Transactions</div>
-      <div class="tbl-wrap"><table><thead><tr><th>Student</th><th>Book</th><th>Date</th><th>Status</th></tr></thead>
-      <tbody>${borrows.length===0?'<tr><td colspan="4" style="text-align:center;color:var(--gray)">No transactions yet.</td></tr>':
-        borrows.map(b=>{
-          const od=b.status==='borrowed'&&isOverdue(b.dueDate);
-          const cls=b.status.startsWith('returned')?'b-ret':od?'b-over':'b-borrow';
-          return`<tr><td>${b.studentName}</td><td>${b.bookTitle}</td>
-            <td>${fmtDate(b.borrowDate)}</td>
-            <td><span class="badge ${cls}">${od?'Overdue':b.status}</span></td></tr>`;
-        }).join('')
-      }</tbody></table></div>
+      ${buildTable(['Student','Book','Date','Status'],txnRows,'No transactions yet.')}
     </div>
-    ${ql}`;
+    ${ql}`);
 }
 
 // ─── CATALOG ───
 function catalog(){
   const books=DB.books();
-  document.getElementById('pageBody').innerHTML=`
-    <div id="alertArea"></div>
-    <div class="ph"><h2>Book Catalog (${books.length} titles)</h2></div>
-    <div class="card">
-      <div class="tbar">
-        <div class="search-wrap">🔍<input type="text" placeholder="Search by title, author, ISBN, category..." oninput="filterItems(this.value)"/></div>
-        <span class="tcount" id="ctCount"></span>
-      </div>
-      <div class="tbl-wrap">
-        <table id="ctTable"><thead><tr><th>ISBN</th><th>Title</th><th>Author</th><th>Category</th><th>Available</th></tr></thead>
-        <tbody></tbody></table>
-      </div>
-      <div class="pag" id="pagination"></div>
-    </div>`;
-  pgState={
-    items:books,allItems:books.slice(),page:1,perPage:25,
+  initPaginatedPage({
+    title:`Book Catalog (${books.length} titles)`,
+    searchPlaceholder:'Search by title, author, ISBN, category...',
     countId:'ctCount',tableId:'ctTable',
+    headers:['ISBN','Title','Author','Category','Available'],
+    items:books,
     renderRow:b=>`<tr><td style="font-size:.8rem;color:var(--gray)">${b.isbn}</td>
       <td><b>${b.title}</b></td><td>${b.author}</td><td>${b.category}</td>
       <td><span class="badge ${b.available>0?'b-avail':'b-borrow'}">${b.available}/${b.copies}</span></td></tr>`
-  };
-  renderPage();
+  });
 }
 
 // ─── SEARCH ───
 function search(){
-  document.getElementById('pageBody').innerHTML=`
-    <div id="alertArea"></div>
+  initPage(`
     <div class="ph"><h2>Search Books</h2></div>
     <div class="card">
       <div class="m-group" style="max-width:500px">
@@ -1124,7 +1148,7 @@ function search(){
         <input type="text" id="srchInput" placeholder="Type keyword here..." oninput="doSearch(this.value)"/>
       </div>
       <div id="srchResults"><p style="color:var(--gray)">Enter keyword to search the 500-book catalog.</p></div>
-    </div>`;
+    </div>`);
 }
 function doSearch(q){
   const books=DB.books();
@@ -1133,19 +1157,18 @@ function doSearch(q){
   if(!kw){el.innerHTML='<p style="color:var(--gray)">Enter keyword to search.</p>';return;}
   const res=books.filter(b=>b.title.toLowerCase().includes(kw)||b.author.toLowerCase().includes(kw)||b.isbn.toLowerCase().includes(kw)||b.category.toLowerCase().includes(kw));
   if(!res.length){el.innerHTML=`<p style="color:var(--gray)">No results for "<b>${q}</b>".</p>`;return;}
+  const rows=res.map(b=>`<tr>
+    <td style="font-size:.8rem;color:var(--gray)">${b.isbn}</td>
+    <td><b>${b.title}</b></td><td>${b.author}</td><td>${b.category}</td>
+    <td><span class="badge ${b.available>0?'b-avail':'b-borrow'}">${b.available>0?'Available':'Unavailable'}</span></td>
+  </tr>`);
   el.innerHTML=`<p style="color:var(--gray);margin-bottom:10px">${res.length} result(s):</p>
-    <div class="tbl-wrap"><table><thead><tr><th>ISBN</th><th>Title</th><th>Author</th><th>Category</th><th>Status</th></tr></thead>
-    <tbody>${res.map(b=>`<tr>
-      <td style="font-size:.8rem;color:var(--gray)">${b.isbn}</td>
-      <td><b>${b.title}</b></td><td>${b.author}</td><td>${b.category}</td>
-      <td><span class="badge ${b.available>0?'b-avail':'b-borrow'}">${b.available>0?'Available':'Unavailable'}</span></td>
-    </tr>`).join('')}</tbody></table></div>`;
+    ${buildTable(['ISBN','Title','Author','Category','Status'],rows)}`;
 }
 
 // ─── BORROW ───
 function borrow(){
-  document.getElementById('pageBody').innerHTML=`
-    <div id="alertArea"></div>
+  initPage(`
     <div class="ph"><h2>📤 Borrow a Book</h2></div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;flex-wrap:wrap">
       <div class="card">
@@ -1166,7 +1189,7 @@ function borrow(){
         <div class="card-title">Currently Borrowed (${DB.borrows().filter(b=>b.status==='borrowed').length})</div>
         <div class="tbl-wrap">${borrowTable()}</div>
       </div>
-    </div>`;
+    </div>`);
 }
 function previewStudent(v){
   const s=DB.student(v.trim());
@@ -1186,18 +1209,15 @@ function processBorrow(){
 function borrowTable(){
   const active=DB.borrows().filter(b=>b.status==='borrowed');
   if(!active.length)return'<p style="color:var(--gray)">No active borrows.</p>';
-  return`<table><thead><tr><th>Student</th><th>Book</th><th>Due</th><th>Status</th></tr></thead>
-    <tbody>${active.map(b=>{const od=isOverdue(b.dueDate);return`<tr>
-      <td>${b.studentName}</td><td>${b.bookTitle}</td>
-      <td>${fmtDate(b.dueDate)}</td>
-      <td><span class="badge ${od?'b-over':'b-borrow'}">${od?'Overdue':'Active'}</span></td></tr>`;}).join('')}
-    </tbody></table>`;
+  const rows=active.map(b=>`<tr>
+    <td>${b.studentName}</td><td>${b.bookTitle}</td>
+    <td>${fmtDate(b.dueDate)}</td><td>${borrowBadge(b)}</td></tr>`);
+  return buildTable(['Student','Book','Due','Status'],rows);
 }
 
 // ─── RETURN ───
 function returnPage(){
-  document.getElementById('pageBody').innerHTML=`
-    <div id="alertArea"></div>
+  initPage(`
     <div class="ph"><h2>📥 Return a Book</h2></div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px">
       <div class="card">
@@ -1213,7 +1233,7 @@ function returnPage(){
         <div class="card-title">Return History (Last 10)</div>
         <div class="tbl-wrap">${returnHistTable()}</div>
       </div>
-    </div>`;
+    </div>`);
 }
 function lookupReturn(){
   const sid=document.getElementById('rStudentId').value.trim();
@@ -1221,13 +1241,13 @@ function lookupReturn(){
   const el=document.getElementById('returnResults');
   if(!active.length){el.innerHTML='<p style="color:var(--gray)">No active borrows for this ID.</p>';return;}
   const stu=DB.student(sid);
+  const rows=active.map(b=>`<tr>
+    <td>${b.bookTitle}</td><td>${fmtDate(b.dueDate)}</td>
+    <td>${borrowBadge(b)}</td>
+    <td><button class="btn btn-success btn-sm" onclick="processReturn('${sid}','${b.isbn}')">Return</button></td>
+  </tr>`);
   el.innerHTML=`<p style="color:var(--mid);margin-bottom:10px">Borrower: <b>${stu?stu.name:sid}</b></p>
-    <table><thead><tr><th>Book</th><th>Due</th><th>Status</th><th>Action</th></tr></thead>
-    <tbody>${active.map(b=>{const od=isOverdue(b.dueDate);return`<tr>
-      <td>${b.bookTitle}</td><td>${fmtDate(b.dueDate)}</td>
-      <td><span class="badge ${od?'b-over':'b-borrow'}">${od?'Overdue':'Active'}</span></td>
-      <td><button class="btn btn-success btn-sm" onclick="processReturn('${sid}','${b.isbn}')">Return</button></td>
-    </tr>`;}).join('')}</tbody></table>`;
+    ${buildTable(['Book','Due','Status','Action'],rows)}`;
 }
 function processReturn(sid,isbn){
   const res=DB.return_(sid,isbn);
@@ -1237,12 +1257,10 @@ function processReturn(sid,isbn){
 function returnHistTable(){
   const hist=DB.borrows().filter(b=>b.status.startsWith('returned')).reverse().slice(0,10);
   if(!hist.length)return'<p style="color:var(--gray)">No returns yet.</p>';
-  return`<table><thead><tr><th>Student</th><th>Book</th><th>Returned</th><th>Status</th></tr></thead>
-    <tbody>${hist.map(b=>`<tr>
-      <td>${b.studentName}</td><td>${b.bookTitle}</td>
-      <td>${fmtDate(b.returnDate)}</td>
-      <td><span class="badge ${b.status==='returned-late'?'b-over':'b-ret'}">${b.status}</span></td>
-    </tr>`).join('')}</tbody></table>`;
+  const rows=hist.map(b=>`<tr>
+    <td>${b.studentName}</td><td>${b.bookTitle}</td>
+    <td>${fmtDate(b.returnDate)}</td><td>${borrowBadge(b)}</td></tr>`);
+  return buildTable(['Student','Book','Returned','Status'],rows);
 }
 
 // ─── MY BOOKS ───
@@ -1251,68 +1269,48 @@ function mybooks(){
   const all=DB.borrows().filter(b=>b.studentId===sid);
   const active=all.filter(b=>b.status==='borrowed');
   const hist=all.filter(b=>b.status.startsWith('returned')).reverse();
-  document.getElementById('pageBody').innerHTML=`
-    <div id="alertArea"></div>
+  const activeRows=active.map(b=>`<tr>
+    <td><b>${b.bookTitle}</b></td><td>${fmtDate(b.borrowDate)}</td>
+    <td>${fmtDate(b.dueDate)}</td><td>${borrowBadge(b)}</td></tr>`);
+  const histRows=hist.map(b=>`<tr><td>${b.bookTitle}</td><td>${fmtDate(b.returnDate)}</td>
+    <td>${borrowBadge(b)}</td></tr>`);
+  initPage(`
     <div class="ph"><h2>📖 My Borrowed Books</h2></div>
     <div class="card">
       <div class="card-title">Currently Borrowed (${active.length})</div>
-      <div class="tbl-wrap"><table><thead><tr><th>Book</th><th>Borrowed</th><th>Due Date</th><th>Status</th></tr></thead>
-      <tbody>${!active.length?'<tr><td colspan="4" style="text-align:center;color:var(--gray)">No active borrows.</td></tr>':
-        active.map(b=>{const od=isOverdue(b.dueDate);return`<tr>
-          <td><b>${b.bookTitle}</b></td><td>${fmtDate(b.borrowDate)}</td>
-          <td>${fmtDate(b.dueDate)}</td>
-          <td><span class="badge ${od?'b-over':'b-borrow'}">${od?'⚠️ Overdue':'Active'}</span></td></tr>`;}).join('')}
-      </tbody></table></div>
+      ${buildTable(['Book','Borrowed','Due Date','Status'],activeRows,'No active borrows.')}
     </div>
     <div class="card">
       <div class="card-title">Return History</div>
-      <div class="tbl-wrap"><table><thead><tr><th>Book</th><th>Returned</th><th>Status</th></tr></thead>
-      <tbody>${!hist.length?'<tr><td colspan="3" style="text-align:center;color:var(--gray)">No history.</td></tr>':
-        hist.map(b=>`<tr><td>${b.bookTitle}</td><td>${fmtDate(b.returnDate)}</td>
-          <td><span class="badge ${b.status==='returned-late'?'b-over':'b-ret'}">${b.status}</span></td></tr>`).join('')}
-      </tbody></table></div>
-    </div>`;
+      ${buildTable(['Book','Returned','Status'],histRows,'No history.')}
+    </div>`);
 }
 
 // ─── STUDENTS ───
 function students(){
   const st=DB.students();
-  document.getElementById('pageBody').innerHTML=`
-    <div id="alertArea"></div>
-    <div class="ph"><h2>🎓 Students</h2>
-      <button class="btn btn-green" onclick="addStudentModal()">+ Add Student</button></div>
-    <div class="card">
-      <div class="tbar">
-        <div class="search-wrap">🔍<input type="text" placeholder="Search students..." oninput="filterItems(this.value)"/></div>
-        <span class="tcount" id="stCount"></span>
-      </div>
-      <div class="tbl-wrap">
-        <table id="stTable"><thead><tr><th>Student ID</th><th>Name</th><th>Course</th><th>Year</th><th>Borrows</th><th>Action</th></tr></thead>
-        <tbody></tbody></table>
-      </div>
-      <div class="pag" id="pagination"></div>
-    </div>`;
-  pgState={
-    items:st,allItems:st.slice(),page:1,perPage:25,
+  initPaginatedPage({
+    title:'🎓 Students',
+    addBtnLabel:'+ Add Student',addBtnFn:'addStudentModal()',
+    searchPlaceholder:'Search students...',
     countId:'stCount',tableId:'stTable',
+    headers:['Student ID','Name','Course','Year','Borrows','Action'],
+    items:st,
     renderRow:s=>{
       const cnt=DB.borrows().filter(b=>b.studentId===s.id&&b.status==='borrowed').length;
       return`<tr><td>${s.id}</td><td><b>${s.name}</b></td><td>${s.course}</td>
         <td>Year ${s.yr}</td><td>${cnt}</td>
         <td><button class="btn btn-info btn-sm" onclick="viewStudentBorrows('${s.id}')">History</button></td></tr>`;
     }
-  };
-  renderPage();
+  });
 }
 function viewStudentBorrows(id){
   const s=DB.student(id);
   const all=DB.borrows().filter(b=>b.studentId===id);
+  const rows=all.map(b=>`<tr><td>${b.bookTitle}</td><td>${fmtDate(b.borrowDate)}</td>
+    <td>${borrowBadge(b)}</td></tr>`);
   openModal(`${s?s.name:id} – Borrow History`,
-    `<div class="tbl-wrap"><table><thead><tr><th>Book</th><th>Date</th><th>Status</th></tr></thead>
-    <tbody>${!all.length?'<tr><td colspan="3" style="color:var(--gray);text-align:center">No records.</td></tr>':
-      all.map(b=>`<tr><td>${b.bookTitle}</td><td>${fmtDate(b.borrowDate)}</td>
-        <td><span class="badge ${b.status.startsWith('returned')?'b-ret':'b-borrow'}">${b.status}</span></td></tr>`).join('')
-    }</tbody></table></div>`,null);
+    buildTable(['Book','Date','Status'],rows,'No records.'),null);
 }
 function addStudentModal(){
   openModal('Add New Student',`
@@ -1340,32 +1338,20 @@ function addStudentModal(){
 // ─── BOOKS MGMT ───
 function books_mgmt(){
   const books=DB.books();
-  document.getElementById('pageBody').innerHTML=`
-    <div id="alertArea"></div>
-    <div class="ph"><h2>🗂️ Manage Books</h2>
-      <button class="btn btn-green" onclick="addBookModal()">+ Add Book</button></div>
-    <div class="card">
-      <div class="tbar">
-        <div class="search-wrap">🔍<input type="text" placeholder="Search books..." oninput="filterItems(this.value)"/></div>
-        <span class="tcount" id="bmCount"></span>
-      </div>
-      <div class="tbl-wrap">
-        <table id="bmTable"><thead><tr><th>ISBN</th><th>Title</th><th>Author</th><th>Category</th><th>Copies</th><th>Available</th><th></th></tr></thead>
-        <tbody></tbody></table>
-      </div>
-      <div class="pag" id="pagination"></div>
-    </div>`;
-  pgState={
-    items:books,allItems:books.slice(),page:1,perPage:25,
+  initPaginatedPage({
+    title:'🗂️ Manage Books',
+    addBtnLabel:'+ Add Book',addBtnFn:'addBookModal()',
+    searchPlaceholder:'Search books...',
     countId:'bmCount',tableId:'bmTable',
+    headers:['ISBN','Title','Author','Category','Copies','Available',''],
+    items:books,
     renderRow:b=>`<tr>
       <td style="font-size:.8rem;color:var(--gray)">${b.isbn}</td>
       <td><b>${b.title}</b></td><td>${b.author}</td><td>${b.category}</td>
       <td>${b.copies}</td>
       <td><span class="badge ${b.available>0?'b-avail':'b-borrow'}">${b.available}/${b.copies}</span></td>
       <td><button class="btn btn-danger btn-sm" onclick="deleteBook('${b.isbn}')">🗑</button></td></tr>`
-  };
-  renderPage();
+  });
 }
 function addBookModal(){
   openModal('Add New Book',`
@@ -1402,17 +1388,18 @@ function reports(){
   const s=DB.stats();
   const books=DB.books();
   const allBorrows=DB.borrows();
-  // by category
   const byCat={};
   books.forEach(b=>{byCat[b.category]=(byCat[b.category]||0)+1;});
   const catRows=Object.entries(byCat).sort((a,b)=>b[1]-a[1])
-    .map(([c,n])=>`<tr><td>${c}</td><td>${n}</td></tr>`).join('');
-  // most borrowed
+    .map(([c,n])=>`<tr><td>${c}</td><td>${n}</td></tr>`);
   const bCounts={};
   allBorrows.forEach(b=>{bCounts[b.isbn]=(bCounts[b.isbn]||0)+1;});
   const topBooks=books.sort((a,b)=>(bCounts[b.isbn]||0)-(bCounts[a.isbn]||0)).slice(0,8);
-  document.getElementById('pageBody').innerHTML=`
-    <div id="alertArea"></div>
+  const topRows=topBooks.map(b=>`<tr><td>${b.title}</td><td>${bCounts[b.isbn]||0}</td></tr>`);
+  const txnRows=[...allBorrows].reverse().map(b=>`<tr><td>${b.studentName}</td><td>${b.bookTitle}</td>
+    <td>${fmtDate(b.borrowDate)}</td><td>${fmtDate(b.dueDate)}</td>
+    <td>${fmtDate(b.returnDate)}</td><td>${borrowBadge(b)}</td></tr>`);
+  initPage(`
     <div class="ph"><h2>📊 Reports & Statistics</h2>
       <button class="btn btn-gold" onclick="window.print()">🖨️ Print</button></div>
     <div class="rep-grid">
@@ -1425,27 +1412,14 @@ function reports(){
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-bottom:20px">
       <div class="card"><div class="card-title">Books by Category</div>
-        <div class="tbl-wrap"><table><thead><tr><th>Category</th><th>Titles</th></tr></thead>
-        <tbody>${catRows}</tbody></table></div></div>
+        ${buildTable(['Category','Titles'],catRows)}</div>
       <div class="card"><div class="card-title">Most Borrowed Books (Top 8)</div>
-        <div class="tbl-wrap"><table><thead><tr><th>Title</th><th>Borrows</th></tr></thead>
-        <tbody>${topBooks.map(b=>`<tr><td>${b.title}</td><td>${bCounts[b.isbn]||0}</td></tr>`).join('')}
-        </tbody></table></div></div>
+        ${buildTable(['Title','Borrows'],topRows)}</div>
     </div>
     <div class="card">
       <div class="card-title">All Transactions (${allBorrows.length})</div>
-      <div class="tbl-wrap"><table><thead><tr><th>Student</th><th>Book</th><th>Borrowed</th><th>Due</th><th>Returned</th><th>Status</th></tr></thead>
-      <tbody>${!allBorrows.length?'<tr><td colspan="6" style="text-align:center;color:var(--gray)">No transactions.</td></tr>':
-        [...allBorrows].reverse().map(b=>{
-          const od=b.status==='borrowed'&&isOverdue(b.dueDate);
-          const cls=b.status.startsWith('returned')?'b-ret':od?'b-over':'b-borrow';
-          return`<tr><td>${b.studentName}</td><td>${b.bookTitle}</td>
-            <td>${fmtDate(b.borrowDate)}</td><td>${fmtDate(b.dueDate)}</td>
-            <td>${fmtDate(b.returnDate)}</td>
-            <td><span class="badge ${cls}">${od?'Overdue':b.status}</span></td></tr>`;
-        }).join('')}
-      </tbody></table></div>
-    </div>`;
+      ${buildTable(['Student','Book','Borrowed','Due','Returned','Status'],txnRows,'No transactions.')}
+    </div>`);
 }
 </script>
 </body>
